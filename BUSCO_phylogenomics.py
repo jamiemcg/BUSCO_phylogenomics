@@ -11,7 +11,9 @@
 import argparse
 import multiprocessing as mp
 import random
-from os import listdir, chdir, mkdir, system
+import subprocess
+from glob import glob
+from os import listdir, chdir, mkdir
 from os.path import abspath, basename, isdir, join
 from time import gmtime, strftime
 import sys
@@ -52,6 +54,9 @@ def main():
     optional.add_argument("--busco_version_3", action="store_true", help="Flag to indicate that BUSCO version 3 was used (which has slighly different output structure)")
 
     args = parser.parse_args()
+
+    if len(args.missing_character) != 1:
+        parser.error("--missing_character must be exactly one character")
 
     print_message("Starting BUSCO Phylogenomics Pipeline")
     print_message("User provided arguments:", sys.argv)
@@ -446,7 +451,7 @@ def main():
                 "Generating gene trees"
             )
 
-            concatenate_command = "cat " + join(working_directory, "gene_trees", "trees", "*.tree") + " > " + join(working_directory, "gene_trees", "ALL.tree")
+            tree_file_suffix = ".tree"
         elif gene_tree_program == "iqtree":
 
             mp_commands = []
@@ -463,29 +468,45 @@ def main():
                 "Generating gene trees"
             )
 
-            concatenate_command = "cat " + join(working_directory, "gene_trees", "trees", "*.treefile") + " > " + join(working_directory, "gene_trees", "ALL.tree")
+            tree_file_suffix = ".treefile"
 
 
         print_message("Concatenating all", len(buscos_for_gene_trees), "gene trees to:", join(working_directory, "gene_trees", "ALL.tree"))
 
-        system(concatenate_command)
+        concatenate_tree_files(
+            join(working_directory, "gene_trees", "trees"),
+            join(working_directory, "gene_trees", "ALL.tree"),
+            tree_file_suffix
+        )
 
     print_message("Done")
 
 def run_muscle(io):
-    system("muscle -threads 1 -align " + io[0] + " -output " + io[1] + " > /dev/null 2>&1")
+    subprocess.run(["muscle", "-quiet", "-threads", "1", "-align", io[0], "-output", io[1]], check=True)
 
 def run_mafft(io):
-    system("mafft --auto " + io[0] + " > " + io[1] + " 2> /dev/null")
+    with open(io[1], "w") as output_file:
+        subprocess.run(["mafft", "--auto", "--quiet", io[0]], stdout=output_file,check=True)
 
 def run_trimal(io):
-    system("trimal -in " + io[0] + " -out " + io[1] + " " + io[2])
+    subprocess.run(["trimal", "-in", io[0], "-out", io[1], io[2]], check=True)
 
 def run_iqtree(io):
-    system("iqtree --quiet -T 1 -s " + io[0] + " --prefix " + io[1])
+    subprocess.run(["iqtree", "--quiet", "-T", "1", "-s", io[0], "--prefix", io[1]], check=True)
 
 def run_fasttree(io):
-    system("fasttree " + io[0] + " > " + io[1] + " 2> /dev/null")
+    with open(io[1], "w") as output_file:
+        subprocess.run(["fasttree", "-quiet", io[0]], stdout=output_file, check=True)
+
+def concatenate_tree_files(tree_directory, output_file, suffix):
+    tree_files = sorted(glob(join(tree_directory, "*" + suffix)))
+    if not tree_files:
+        raise FileNotFoundError("No gene tree files with suffix " + suffix + " found in " + tree_directory)
+
+    with open(output_file, "w") as concatenated:
+        for tree_file_path in tree_files:
+            with open(tree_file_path) as tree_file:
+                concatenated.write(tree_file.read())
 
 def run_parallel_with_progress(func, commands, threads, desc):
     with mp.Pool(processes=threads) as pool:
